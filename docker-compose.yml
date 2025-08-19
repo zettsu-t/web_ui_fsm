@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  # Django Webアプリケーション
+  web:
+    build: .
+    container_name: bath_web
+    ports:
+      - "8000:8000"
+    environment:
+      - DJANGO_SETTINGS_MODULE=bath_project.settings
+    command: uv run python manage.py runserver 0.0.0.0:8000
+    depends_on:
+      - simulator
+    networks:
+      - bath_network
+    restart: unless-stopped
+
+  # お風呂シミュレーター
+  simulator:
+    build: .
+    container_name: bath_simulator
+    ports:
+      - "5000:5000"  # APIサーバー用ポート
+    command: uv run python bath_simulator_server.py
+    networks:
+      - bath_network
+    restart: unless-stopped
+
+networks:
+  # コンテナ間通信用のネットワーク
+  bath_network:
+    driver: bridge

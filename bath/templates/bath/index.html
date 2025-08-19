@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>お風呂状態監視システム</title>
+    <style>
+        body {
+            font-family: 'Hiragino Sans', 'ヒラギノ角ゴシック', 'Yu Gothic', 'メイリオ', sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            border-radius: 10px;
+            padding: 30px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .status-display {
+            text-align: center;
+            margin: 30px 0;
+            padding: 20px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .current-state {
+            font-size: 2.5em;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+        .state-message {
+            font-size: 1.2em;
+            opacity: 0.9;
+        }
+        .controls {
+            text-align: center;
+            margin: 30px 0;
+        }
+        .btn {
+            padding: 15px 30px;
+            font-size: 1.1em;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 0 10px;
+            transition: all 0.3s ease;
+        }
+        .btn-primary {
+            background-color: #4CAF50;
+            color: white;
+        }
+        .btn-primary:hover {
+            background-color: #45a049;
+        }
+        .btn-danger {
+            background-color: #f44336;
+            color: white;
+        }
+        .btn-danger:hover {
+            background-color: #da190b;
+        }
+        .btn:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .logs {
+            margin-top: 40px;
+        }
+        .logs h3 {
+            color: #333;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 10px;
+        }
+        .log-entry {
+            padding: 10px;
+            margin: 5px 0;
+            background: #f9f9f9;
+            border-left: 4px solid #667eea;
+            border-radius: 0 5px 5px 0;
+        }
+        .message {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            text-align: center;
+        }
+        .message.success {
+            background-color: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .message.error {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .updated-time {
+            font-size: 0.9em;
+            opacity: 0.7;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>お風呂状態監視システム</h1>
+        
+        <div class="status-display">
+            <div class="current-state" id="current-state">{{ state_display }}</div>
+            <div class="state-message" id="state-message">{{ state_message }}</div>
+            <div class="updated-time" id="updated-time">最終更新: {{ updated_at }}</div>
+        </div>
+        
+        <div class="controls">
+            <button class="btn btn-primary" id="start-filling-btn" 
+                    {% if not can_start_filling %}disabled{% endif %}>
+                お風呂を沸かす
+            </button>
+            <button class="btn btn-danger" id="start-draining-btn" 
+                    {% if not can_drain %}disabled{% endif %}>
+                排水する
+            </button>
+        </div>
+        
+        <div id="message-area"></div>
+        
+        <div class="logs">
+            <h3>状態変化履歴（最新20回）</h3>
+            <div id="logs-container">
+                {% for log in recent_logs %}
+                <div class="log-entry">
+                    {{ log.from_state }} → {{ log.to_state }}
+                    <span style="float: right;">{{ log.timestamp }}</span>
+                </div>
+                {% empty %}
+                <p>まだ状態変化がありません</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function updateStatus() {
+            fetch('/api/status/')
+                .then(response => response.json())
+                .then(data => {
+                    document.getElementById('current-state').textContent = data.state_display;
+                    document.getElementById('state-message').textContent = data.state_message;
+                    
+                    const updateTime = new Date(data.updated_at);
+                    document.getElementById('updated-time').textContent = 
+                        '最終更新: ' + updateTime.toLocaleString('ja-JP');
+                    
+                    const startFillingBtn = document.getElementById('start-filling-btn');
+                    const startDrainingBtn = document.getElementById('start-draining-btn');
+                    
+                    startFillingBtn.disabled = !data.can_start_filling;
+                    startDrainingBtn.disabled = !data.can_drain;
+                })
+                .catch(error => {
+                    console.error('Error fetching status:', error);
+                });
+        }
+
+        function updateLogs() {
+            fetch('/api/logs/')
+                .then(response => response.json())
+                .then(data => {
+                    const logsContainer = document.getElementById('logs-container');
+                    
+                    if (data.logs && data.logs.length > 0) {
+                        logsContainer.innerHTML = '';
+                        data.logs.forEach(log => {
+                            const logEntry = document.createElement('div');
+                            logEntry.className = 'log-entry';
+                            
+                            const timestamp = new Date(log.timestamp).toLocaleString('ja-JP');
+                            const triggeredBy = log.triggered_by === 'command' ? '(操作)' : 
+                                              log.triggered_by === 'auto' ? '(自動)' : '';
+                            
+                            // 状態名を日本語に変換
+                            const stateMap = {
+                                'Empty': '空',
+                                'PrepareToFill': '給湯開始待ち',
+                                'Filling': '給湯中',
+                                'Heating': '加熱中',
+                                'Ready': '適温',
+                                'PrepareToDrain': '排水開始待ち',
+                                'Draining': '排水中'
+                            };
+                            
+                            const fromStateJp = stateMap[log.from_state] || log.from_state;
+                            const toStateJp = stateMap[log.to_state] || log.to_state;
+                            
+                            logEntry.innerHTML = `
+                                ${fromStateJp} → ${toStateJp} ${triggeredBy}
+                                <span style="float: right;">${timestamp}</span>
+                            `;
+                            logsContainer.appendChild(logEntry);
+                        });
+                    } else {
+                        logsContainer.innerHTML = '<p>まだ状態変化がありません</p>';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error fetching logs:', error);
+                });
+        }
+
+        function showMessage(message, isError = false) {
+            const messageArea = document.getElementById('message-area');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${isError ? 'error' : 'success'}`;
+            messageDiv.textContent = message;
+            messageArea.innerHTML = '';
+            messageArea.appendChild(messageDiv);
+            
+            setTimeout(() => {
+                messageDiv.remove();
+            }, 3000);
+        }
+
+        function startFilling() {
+            fetch('/api/start_filling/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                showMessage(data.message, !data.success);
+                if (data.success) {
+                    updateStatus();
+                }
+            })
+            .catch(error => {
+                showMessage('エラーが発生しました', true);
+                console.error('Error:', error);
+            });
+        }
+
+        function startDraining() {
+            fetch('/api/start_draining/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                showMessage(data.message, !data.success);
+                if (data.success) {
+                    updateStatus();
+                }
+            })
+            .catch(error => {
+                showMessage('エラーが発生しました', true);
+                console.error('Error:', error);
+            });
+        }
+
+        document.getElementById('start-filling-btn').addEventListener('click', startFilling);
+        document.getElementById('start-draining-btn').addEventListener('click', startDraining);
+
+        // 初回読み込み時に履歴も更新
+        updateLogs();
+        
+        // 1秒間隔で状態と履歴を更新
+        setInterval(() => {
+            updateStatus();
+            updateLogs();
+        }, 1000);
+    </script>
+</body>
+</html>
